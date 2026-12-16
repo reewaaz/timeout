@@ -1,4 +1,5 @@
-import type * as Party from 'partykit/server';
+import { routePartykitRequest, Server } from 'partyserver';
+import type { Connection, WSMessage } from 'partyserver';
 import { PROMPTS } from '../content';
 import { isTimedPhase } from '../shared/config';
 import type { ClientMessage, ErrorPayload, ServerMessage, Session } from '../shared/types';
@@ -26,7 +27,7 @@ function isFailure(value: Result | Failure): value is Failure {
   return value.ok === false;
 }
 
-function decodeMessage(message: string | ArrayBuffer | ArrayBufferView): string {
+function decodeMessage(message: WSMessage): string {
   if (typeof message === 'string') return message;
   const bytes =
     message instanceof ArrayBuffer
@@ -36,51 +37,55 @@ function decodeMessage(message: string | ArrayBuffer | ArrayBufferView): string 
 }
 
 /**
- * One Durable Object per room code.
+ * One Durable Object per room code, running on Cloudflare via PartyServer.
  *
  * The socket protocol is tiny: phones send actions, the server validates them
  * with the pure reducer in game.ts, then each connected phone gets its own
  * redacted view. No phone ever receives the truth before the reveal.
  */
-export default class MadeUpServer implements Party.Server {
+export class MadeUpServer extends Server<Env> {
+  // Keep the object resident while sockets are open so the in-memory connection
+  // maps and serialized action queue stay warm. Room state is persisted to
+  // storage on every change anyway, so a restart is still harmless.
+  static options = { hibernate: false };
+
   private state: ServerState | null = null;
   private loaded = false;
   private queue: Promise<void> = Promise.resolve();
   private readonly connPlayer = new Map<string, string>();
   private readonly playerConn = new Map<string, string>();
 
-  constructor(readonly room: Party.Room) {}
-
   async onStart(): Promise<void> {
     await this.ensureLoaded();
   }
 
-  async onConnect(_connection: Party.Connection): Promise<void> {
+  async onConnect(_connection: Connection): Promise<void> {
     // Connections stay anonymous until they create, join or resume a seat.
   }
 
-  onMessage(message: string | ArrayBuffer | ArrayBufferView, sender: Party.Connection): Promise<void> {
+  onMessage(sender: Connection, message: WSMessage): Promise<void> {
     const raw = decodeMessage(message);
     return this.enqueue(() => this.handleMessage(raw, sender));
   }
 
-  onClose(connection: Party.Connection): Promise<void> {
+  onClose(connection: Connection): Promise<void> {
     return this.enqueue(() => this.handleClose(connection));
   }
 
-  onRequest(request: Party.Request): Response {
+  onRequest(request: Request): Response {
     if (request.method !== 'GET') {
       return new Response('Method not allowed', { status: 405 });
     }
-    return new Response(JSON.stringify({ ok: true, service: 'made-up', room: this.room.id }), {
+    return new Response(JSON.stringify({ ok: true, service: 'made-up', room: this.name }), {
       headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
     });
   }
 
-  onError(_connection: Party.Connection, error: Error): void {
+  onError(_connection: Connection, error: unknown): void {
     // Seats are cleaned up in onClose; clearing the mapping here would leave a
     // player marked "connected" after their socket dies.
-    console.error(`[made-up] socket error in room ${this.room.id}:`, error?.message ?? error);
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`[made-up] socket error in room ${this.name}:`, message);
   }
 
   /* ------------------------------ plumbing ------------------------------ */
@@ -88,32 +93,32 @@ export default class MadeUpServer implements Party.Server {
   private enqueue(task: () => Promise<void>): Promise<void> {
     const run = this.queue.then(task, task);
     this.queue = run.catch((error) => {
-      console.error(`[made-up] room ${this.room.id} handler failed:`, error);
+      console.error(`[made-up] room ${this.name} handler failed:`, error);
     });
     return this.queue;
   }
 
   private async ensureLoaded(): Promise<void> {
     if (this.loaded) return;
-    const stored = await this.room.storage.get<ServerState>('state');
+    const stored = await this.ctx.storage.get<ServerState>('state');
     if (stored && !isExpired(stored, Date.now())) {
       this.state = stored;
     } else {
       this.state = null;
-      if (stored) await this.room.storage.delete('state');
+      if (stored) await this.ctx.storage.delete('state');
     }
     this.loaded = true;
   }
 
   private async persist(): Promise<void> {
     if (this.state) {
-      await this.room.storage.put('state', this.state);
+      await this.ctx.storage.put('state', this.state);
     } else {
-      await this.room.storage.delete('state');
+      await this.ctx.storage.delete('state');
     }
   }
 
-  private send(connection: Party.Connection, message: ServerMessage): void {
+  private send(connection: Connection, message: ServerMessage): void {
     try {
       connection.send(JSON.stringify(message));
     } catch {
@@ -121,7 +126,7 @@ export default class MadeUpServer implements Party.Server {
     }
   }
 
-  private sendError(connection: Party.Connection, error: ErrorPayload, requestType?: string): void {
+  private sendError(connection: Connection, error: ErrorPayload, requestType?: string): void {
     this.send(connection, { type: 'error', error, requestType });
   }
 
@@ -129,7 +134,7 @@ export default class MadeUpServer implements Party.Server {
     const oldConnId = this.playerConn.get(playerId);
     if (oldConnId && oldConnId !== connId) {
       this.connPlayer.delete(oldConnId);
-      const old = this.room.getConnection(oldConnId);
+      const old = this.getConnection(oldConnId);
       if (old) {
         this.send(old, { type: 'replaced' });
         try {
@@ -146,7 +151,7 @@ export default class MadeUpServer implements Party.Server {
   private broadcastState(now: number = Date.now()): void {
     const state = this.state;
     if (!state) return;
-    for (const connection of this.room.getConnections()) {
+    for (const connection of this.getConnections()) {
       const playerId = this.connPlayer.get(connection.id);
       if (!playerId) continue;
       if (state.players[playerId]) {
@@ -161,7 +166,7 @@ export default class MadeUpServer implements Party.Server {
 
   /* ------------------------------- handlers ------------------------------ */
 
-  private async handleMessage(raw: string, sender: Party.Connection): Promise<void> {
+  private async handleMessage(raw: string, sender: Connection): Promise<void> {
     await this.ensureLoaded();
     if (raw.length > 4000) {
       this.sendError(sender, { code: 'MESSAGE_TOO_LARGE', message: 'That message was too large.' });
@@ -260,7 +265,7 @@ export default class MadeUpServer implements Party.Server {
   }
 
   private async handleAuth(
-    sender: Party.Connection,
+    sender: Connection,
     msg: Extract<ClientMessage, { type: 'create' | 'join' | 'resume' }>,
     now: number,
   ): Promise<void> {
@@ -276,7 +281,7 @@ export default class MadeUpServer implements Party.Server {
         this.sendError(sender, { code: 'ROOM_TAKEN', message: 'That room code is already in use. Trying another…' }, 'create');
         return;
       }
-      const result = createRoom(this.room.id, { name: msg.name, avatar: msg.avatar }, now);
+      const result = createRoom(this.name, { name: msg.name, avatar: msg.avatar }, now);
       if (isFailure(result)) {
         this.sendError(sender, { code: result.code, message: result.message }, 'create');
         return;
@@ -330,7 +335,7 @@ export default class MadeUpServer implements Party.Server {
     this.broadcastState(now);
   }
 
-  private async handleClose(connection: Party.Connection): Promise<void> {
+  private async handleClose(connection: Connection): Promise<void> {
     const playerId = this.connPlayer.get(connection.id);
     this.connPlayer.delete(connection.id);
     if (!playerId) return;
@@ -342,3 +347,14 @@ export default class MadeUpServer implements Party.Server {
     }
   }
 }
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const response = await routePartykitRequest(request, env);
+    if (response) return response;
+    return new Response(JSON.stringify({ ok: false, error: 'Not found' }), {
+      status: 404,
+      headers: { 'content-type': 'application/json' },
+    });
+  },
+} satisfies ExportedHandler<Env>;

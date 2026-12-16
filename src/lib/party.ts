@@ -1,4 +1,4 @@
-/** Client-side helpers for room codes, join links and the PartyKit host. */
+/** Client-side helpers for room codes, join links and the room server host. */
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 export const ROOM_CODE_LENGTH = 5;
@@ -10,8 +10,8 @@ function stripProtocolAndSlash(value: string): string {
 const configuredHost = stripProtocolAndSlash((import.meta.env.VITE_PARTY_HOST ?? '').trim());
 
 /**
- * Where the PartyKit room server lives.
- * - Local dev: partykit dev listens on localhost:1999 by default.
+ * Where the PartyServer room Worker lives.
+ * - Local dev: `wrangler dev --port 1999` listens on localhost:1999 by default.
  * - Production: VITE_PARTY_HOST is injected at build time (repo variable in CI).
  */
 export const PARTY_HOST = configuredHost || (import.meta.env.DEV ? 'localhost:1999' : '');

@@ -4,7 +4,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 // GitHub Pages project sites live at https://<user>.github.io/<repo>/.
 // The workflow passes BASE_PATH=/${{ github.event.repository.name }}/.
-const basePath = process.env.BASE_PATH ?? '/made-up/';
+const basePath = process.env.BASE_PATH ?? '/timeout/';
 
 export default defineConfig(({ command, isPreview }) => {
   // Dev runs at the root; production builds and `vite preview` use the Pages base path.

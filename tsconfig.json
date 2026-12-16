@@ -18,5 +18,14 @@
     "noEmit": true,
     "types": ["vite/client", "vite-plugin-pwa/client", "node"]
   },
-  "include": ["src", "shared", "party", "content", "tests", "vite.config.ts", "vitest.config.ts"]
+  "include": [
+    "src",
+    "shared",
+    "party",
+    "content",
+    "tests",
+    "worker-configuration.d.ts",
+    "vite.config.ts",
+    "vitest.config.ts"
+  ]
 }

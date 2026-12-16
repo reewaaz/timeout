@@ -57,12 +57,12 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
 
-  partykit:
-    name: Room server to PartyKit
+  worker:
+    name: Room server to Cloudflare
     runs-on: ubuntu-latest
     env:
-      PARTYKIT_TOKEN: ${{ secrets.PARTYKIT_TOKEN }}
-      PARTYKIT_LOGIN: ${{ secrets.PARTYKIT_LOGIN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - name: Check out the repo
         uses: actions/checkout@v4
@@ -75,13 +75,13 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Deploy PartyKit room server
+      - name: Deploy room server Worker
         # The frontend still deploys without these; add the two repository
-        # secrets after `partykit login` and this step starts publishing too.
-        if: env.PARTYKIT_TOKEN != '' && env.PARTYKIT_LOGIN != ''
+        # secrets and this step starts publishing the Worker too.
+        if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
         run: bun run party:deploy
 
       - name: Note skipped backend deploy
-        if: env.PARTYKIT_TOKEN == '' || env.PARTYKIT_LOGIN == ''
+        if: env.CLOUDFLARE_API_TOKEN == '' || env.CLOUDFLARE_ACCOUNT_ID == ''
         run: |
-          echo "::notice title=PartyKit not deployed::Add PARTYKIT_TOKEN and PARTYKIT_LOGIN repository secrets, then run the Deploy workflow again."
+          echo "::notice title=Room server not deployed::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets, then run the Deploy workflow again."

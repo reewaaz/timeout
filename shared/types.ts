@@ -1,4 +1,4 @@
-/** Shared contracts between the PartyKit room server and the React client. */
+/** Shared contracts between the PartyServer room Worker and the React client. */
 
 export const MIN_PLAYERS = 3;
 export const MAX_PLAYERS = 8;
