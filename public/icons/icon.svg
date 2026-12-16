@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Made-Up">
+  <rect width="512" height="512" fill="#1E1C18"/>
+  <circle cx="436" cy="78" r="104" fill="#F2532F"/>
+  <circle cx="72" cy="452" r="92" fill="#D8F36B"/>
+  <g transform="rotate(-5 256 256)">
+    <rect x="148" y="146" width="232" height="240" rx="54" fill="#F2532F" stroke="#1E1C18" stroke-width="12"/>
+    <rect x="132" y="122" width="232" height="240" rx="54" fill="#FFFBF2" stroke="#1E1C18" stroke-width="12"/>
+    <path d="M188 298 V204 L256 262 L324 204 V298" fill="none" stroke="#1E1C18" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <path d="M402 112 l10 26 26 10 -26 10 -10 26 -10 -26 -26 -10 26 -10z" fill="#D8F36B" stroke="#1E1C18" stroke-width="8" stroke-linejoin="round"/>
+</svg>

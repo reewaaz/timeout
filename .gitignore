@@ -1,0 +1,12 @@
+node_modules
+dist
+dist-ssr
+.partykit
+env
+.env
+.env.local
+.env.*.local
+.tmp
+*.local
+.DS_Store
+Thumbs.db

@@ -1,0 +1,87 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  pages:
+    name: PWA to GitHub Pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck and test
+        run: |
+          bun run typecheck
+          bun run test
+
+      - name: Build the PWA
+        run: bun run build
+        env:
+          # Repos named <owner>.github.io should set a BASE_PATH repository variable to "/".
+          BASE_PATH: ${{ vars.BASE_PATH || format('/{0}/', github.event.repository.name) }}
+          VITE_PARTY_HOST: ${{ vars.VITE_PARTY_HOST }}
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload the built PWA
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  partykit:
+    name: Room server to PartyKit
+    runs-on: ubuntu-latest
+    env:
+      PARTYKIT_TOKEN: ${{ secrets.PARTYKIT_TOKEN }}
+      PARTYKIT_LOGIN: ${{ secrets.PARTYKIT_LOGIN }}
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Deploy PartyKit room server
+        # The frontend still deploys without these; add the two repository
+        # secrets after `partykit login` and this step starts publishing too.
+        if: env.PARTYKIT_TOKEN != '' && env.PARTYKIT_LOGIN != ''
+        run: bun run party:deploy
+
+      - name: Note skipped backend deploy
+        if: env.PARTYKIT_TOKEN == '' || env.PARTYKIT_LOGIN == ''
+        run: |
+          echo "::notice title=PartyKit not deployed::Add PARTYKIT_TOKEN and PARTYKIT_LOGIN repository secrets, then run the Deploy workflow again."
