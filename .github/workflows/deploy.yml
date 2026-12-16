@@ -43,6 +43,9 @@ jobs:
         env:
           # Repos named <owner>.github.io should set a BASE_PATH repository variable to "/".
           BASE_PATH: ${{ vars.BASE_PATH || format('/{0}/', github.event.repository.name) }}
+          # Leave VITE_TRANSPORT unset for the default zero-backend host mode.
+          # Set repository variable VITE_TRANSPORT=worker (plus VITE_PARTY_HOST) to use a Worker.
+          VITE_TRANSPORT: ${{ vars.VITE_TRANSPORT }}
           VITE_PARTY_HOST: ${{ vars.VITE_PARTY_HOST }}
 
       - name: Configure Pages

@@ -10,7 +10,17 @@ function stripProtocolAndSlash(value: string): string {
 const configuredHost = stripProtocolAndSlash((import.meta.env.VITE_PARTY_HOST ?? '').trim());
 
 /**
- * Where the PartyServer room Worker lives.
+ * How rooms connect:
+ * - `mqtt` (default): no backend to deploy. The room host's tab runs the game
+ *   engine and phones talk through public MQTT-over-WebSocket brokers.
+ * - `worker`: a PartyServer Cloudflare Worker is the authoritative server.
+ *   Set VITE_TRANSPORT=worker and VITE_PARTY_HOST at build time.
+ */
+export type TransportMode = 'mqtt' | 'worker';
+export const TRANSPORT_MODE: TransportMode = import.meta.env.VITE_TRANSPORT === 'worker' ? 'worker' : 'mqtt';
+
+/**
+ * Where the PartyServer room Worker lives (only used in worker mode).
  * - Local dev: `wrangler dev --port 1999` listens on localhost:1999 by default.
  * - Production: VITE_PARTY_HOST is injected at build time (repo variable in CI).
  */

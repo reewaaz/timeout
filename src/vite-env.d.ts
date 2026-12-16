@@ -3,6 +3,7 @@
 
 interface ImportMetaEnv {
   readonly VITE_PARTY_HOST?: string;
+  readonly VITE_TRANSPORT?: 'mqtt' | 'worker';
 }
 
 interface ImportMeta {

@@ -39,11 +39,12 @@ At the end there is a podium plus four superlatives: Best Liar, Class Clown, Sha
 
 - **Installable PWA** built with React 19, Vite, TypeScript and `vite-plugin-pwa`. Works in mobile browsers; can be added to the home screen after the first game.
 - **Phone-only flow**: create or join with a 5-letter code or a QR code, pick a name and avatar, play every phase from your own screen. No TV or host laptop needed.
-- **PartyServer room server** in TypeScript on Cloudflare Workers + Durable Objects. One Durable Object per room, no database, no accounts. State is persisted in Durable Object storage, so a restart or refresh resumes the game.
-- **Server-authoritative rules**: all scoring, timing and answer handling runs in the room; each phone gets a personalised, redacted view. The truth and other players' secrets never reach a client before the reveal.
-- **Reconnect-friendly**: a seat token lives in `localStorage`. Refresh or lock your phone and you land back in your seat. Seat tokens are validated server-side.
+- **Zero-backend host mode (default)**: nothing to deploy beyond GitHub Pages. The room host's tab runs the authoritative game engine; phones exchange joins, actions and per-player views through two public MQTT-over-WebSocket brokers. The host room is checkpointed in `localStorage`, so refreshing the host phone resumes the room.
+- **Optional Worker mode**: the same reducer can instead run as a [PartyServer](https://github.com/cloudflare/partykit/tree/main/packages/partyserver) Cloudflare Worker (Durable Object per room, server-side seats, timers and storage). Turn it on with `VITE_TRANSPORT=worker` and a Worker host — see [Deployment](#deployment).
+- **One rule engine, redacted views**: scoring, timers, answer checks and `viewFor()` live in one pure TypeScript module used by both transports. Every guest phone gets a personalised view; the truth and other players' entries never reach a guest before reveal. (In host mode the host's tab holds the room authority; in Worker mode the server does.)
+- **Reconnect-friendly**: a seat token lives in `localStorage`. Guests resume after a refresh or lock screen; the host's tab restores from its local checkpoint. Host controls move to the next connected player if the host drops in Worker mode.
 - **34 sourced True Story prompts and 42 original Quick Wit prompts**, with source links shown at reveal. The game has no clinical content.
-- **GitHub Actions** for CI and for deploying the PWA to GitHub Pages and the room server to Cloudflare Workers.
+- **GitHub Actions** for CI and for deploying the PWA to GitHub Pages, with an optional Cloudflare Worker deploy when secrets are configured.
 
 ## Tech stack
 
@@ -52,61 +53,63 @@ At the end there is a podium plus four superlatives: Best Liar, Class Clown, Sha
 | UI | React 19, TypeScript, hand-written CSS (Bricolage Grotesque + DM Sans via Fontsource) |
 | Build | Vite 7 |
 | PWA | `vite-plugin-pwa` (prompt-to-update service worker, generated manifest, offline app shell) |
-| Realtime | [PartyServer](https://github.com/cloudflare/partykit/tree/main/packages/partyserver) 0.5 on Cloudflare Workers + Durable Objects (`partysocket` client, Wrangler deploy) |
+| Realtime | Default: host-engine + `mqtt.js` over WSS to HiveMQ and EMQX public brokers. Optional: [PartyServer](https://github.com/cloudflare/partykit/tree/main/packages/partyserver) 0.5 Worker on Cloudflare (Durable Objects) with a `partysocket` client |
 | Tests | Vitest unit tests of the pure game reducer, plus a Puppeteer multi-phone smoke test |
 
 ## Local development
 
-Requires [Bun](https://bun.sh/) (the repo ships a `bun.lock`) and Node 20+. Chrome or Edge is only needed for the optional screenshot/E2E script.
+Requires [Bun](https://bun.sh/) (the repo ships a `bun.lock`) and Node 20+. Chrome or Edge is only needed for the optional screenshot/E2E script. No accounts, environment variables or backend are required for the default mode.
 
 ```bash
 bun install
-
-# Terminal 1 — local Cloudflare Worker (PartyServer room server) on http://localhost:1999
-bun run dev:party
-
-# Terminal 2 — Vite PWA on http://localhost:5173
 bun run dev
 ```
 
-Open `http://localhost:5173/`. Open a second browser profile or phone on the same network and use the room code (or visit `http://<your-lan-ip>:5173/#/room/CODE`) to join. In local development the client connects to `localhost:1999` by default.
+Open `http://localhost:5173/`, tap **Start a room**, and join from another browser profile or phone using `http://<your-lan-ip>:5173/#/room/CODE` (the QR code points at whatever address the host opened the app on, so from a phone use the deployed site or your LAN address). In the default host mode, realtime traffic goes through public MQTT brokers, so once everyone has loaded the app, phones don't need to reach your dev machine for game messages.
 
-`wrangler dev` runs the Worker and its Durable Object locally and needs no Cloudflare login. To test with another room-server host, copy `.env.example` to `.env.local` and set:
+### Optional: run the authoritative Worker locally
+
+The PartyServer Worker is a second transport, not required for the default game. To develop against it:
 
 ```bash
-VITE_PARTY_HOST=localhost:1999          # or your deployed Worker, e.g. timeout.<your-subdomain>.workers.dev
+# Terminal 1 — local Worker + Durable Object on http://localhost:1999 (no Cloudflare login needed)
+bun run dev:party
+
+# Terminal 2 — Vite with the Worker transport enabled
+# PowerShell: $env:VITE_TRANSPORT = "worker"; $env:VITE_PARTY_HOST = "localhost:1999"; bun run dev
+VITE_TRANSPORT=worker VITE_PARTY_HOST=localhost:1999 bun run dev
 ```
+
+In Worker preview builds set `VITE_TRANSPORT=worker` and `VITE_PARTY_HOST=<worker host>`; see `.env.example`.
 
 ### Scripts
 
 | Command | What it does |
 | --- | --- |
-| `bun run dev` | Vite dev server |
-| `bun run dev:party` | Local Cloudflare Worker / PartyServer room server on port 1999 via `wrangler dev` |
-| `bun run typecheck` | `tsc --noEmit` across app, server, content and tests |
+| `bun run dev` | Vite dev server (host mode by default) |
+| `bun run dev:party` | Optional local Cloudflare Worker / PartyServer room server on port 1999 via `wrangler dev` |
+| `bun run typecheck` | `tsc --noEmit` across app, Worker, host engine, content and tests |
 | `bun run test` | Vitest unit suite (22 tests) |
 | `bun run build` | Typecheck + production PWA build to `dist/` |
 | `bun run preview` | Serve the built `dist/` locally |
-| `bun run test:e2e` | Puppeteer smoke test against running dev servers (see below) |
+| `bun run test:e2e` | Puppeteer four-phone smoke test against a running dev/preview site (see below) |
 | `bun run icons` | Re-render `public/icons/*.png` from `public/icons/icon.svg` |
-| `bun run party:deploy` | Deploy the Worker with `wrangler deploy` (after `bunx wrangler login`) |
+| `bun run party:deploy` | Optional: deploy the Worker with `wrangler deploy` (after `bunx wrangler login`) |
 | `bun run party:types` | Regenerate `worker-configuration.d.ts` from `wrangler.jsonc` after binding changes |
 
 ### Production-style preview
 
-The production build lives under a base path (default `/timeout/`, matching the GitHub repo) so it behaves like a GitHub Pages project site. Build with a reachable room server, then preview:
+The production build lives under a base path (default `/timeout/`, matching the GitHub repo) so it behaves like a GitHub Pages project site. No environment is needed for host mode:
 
 ```bash
-VITE_PARTY_HOST=localhost:1999 bun run build
+bun run build
 bun run preview
 # open http://localhost:4173/timeout/
 ```
 
-PowerShell users can set `$env:VITE_PARTY_HOST = "localhost:1999"` before building.
-
 ### Multiplayer smoke test
 
-With both dev servers running, the E2E script opens four isolated mobile browser contexts, joins them to one room, and plays a complete Mixed Bag game: writes, votes, reveals, refreshes a guest mid-game, checks the podium and starts a rematch. It also writes screenshots to `.tmp/shots/`.
+With `bun run dev` running, the E2E script opens four isolated mobile browser contexts, joins them to one room, and plays a complete Mixed Bag game: writes, votes, reveals, refreshes the host and a guest mid-game, checks the podium and starts a rematch. It also writes screenshots to `.tmp/shots/`. In host mode the script talks to the real public brokers, so it also checks that the zero-backend path works.
 
 ```bash
 node scripts/e2e.mjs http://127.0.0.1:5173/
@@ -117,50 +120,80 @@ Chrome/Edge is found automatically on Windows; elsewhere set `CHROME_PATH` to a 
 ## Project layout
 
 ```
-content/            Prompt bank and source notes
-  bluff.ts          34 True Story prompts
-  wit.ts            42 Quick Wit prompts
+content/             Prompt bank and source notes
+  bluff.ts           34 True Story prompts
+  wit.ts             42 Quick Wit prompts
   index.ts
-party/              PartyServer room server (Cloudflare Worker)
-  game.ts           Pure reducer: rooms, rounds, scoring, awards, expiry
-  view.ts           Redacted, per-player GameView builder
-  main.ts           Durable Object/WebSocket handlers + storage + Worker fetch
-wrangler.jsonc      Worker, Durable Object binding and SQLite migration config
+party/
+  game.ts            Pure reducer: rooms, rounds, scoring, awards, expiry (used by both modes)
+  view.ts            Redacted per-player GameView builder (used by both modes)
+  main.ts            Optional PartyServer Worker: Durable Object + WebSocket handlers + fetch
+wrangler.jsonc       Worker, Durable Object binding and SQLite migration config
 worker-configuration.d.ts  Generated Wrangler types (committed for CI)
-shared/             Contracts shared by client and server
-  types.ts          Messages, views, limits
-  config.ts         Timings, formats, avatars, scoring labels
+shared/
+  types.ts           Messages, views, limits
+  config.ts          Timings, formats, avatars, scoring labels
 src/
-  App.tsx           Hash routing, session resuming, create/join flow
-  hooks/            PartySocket connection + countdown
-  lib/              Room codes, storage, install prompt
-  components/       Landing, profile, lobby, round screens, podium
-  styles.css        The whole look
-public/icons/       SVG source + generated PNG icons
-tests/game.test.ts  Reducer and redaction tests
-scripts/            E2E and icon generation scripts
-.github/workflows/  CI + Pages/Cloudflare Worker deploy
+  App.tsx            Hash routing, session resuming, create/join flow
+  hooks/
+    usePartyConnection.ts   Picks host or Worker transport
+    useMqttConnection.ts    Host-mode React hook (host engine + guest side)
+    useWorkerConnection.ts  Optional PartyServer WebSocket hook
+    connectionTypes.ts      Shared hook contracts
+    useCountdown.ts         Server-corrected countdown
+  lib/
+    hostEngine.ts    Room authority that runs in the host's tab
+    mqttBus.ts       Dual public MQTT broker transport
+    hostStorage.ts   Host checkpoint in localStorage
+    party.ts         Room codes, join links, transport switch
+    storage.ts       Session/profile storage, install prompt
+  components/        Landing, profile, lobby, round screens, podium
+  styles.css         The whole look
+public/icons/        SVG source + generated PNG icons
+tests/game.test.ts   Reducer and redaction tests
+scripts/             E2E and icon generation scripts
+.github/workflows/   CI + Pages/optional Worker deploy
 ```
 
 ## How rooms stay in sync
 
+Both transports use the same pure reducer (`party/game.ts`), the same redacted `viewFor()` and the same client protocol messages.
+
+### Host mode (default, zero backend)
+
 ```
-Phone (React PWA, GitHub Pages)
-   │  WebSocket — actions up, personalised state down
-   ▼
-PartyServer Worker on Cloudflare — one Durable Object per 5-letter room code
-   • pure reducer in party/game.ts
-   • truth and scoring stay server-side
-   • Durable Object storage, no database
+Host phone (React PWA)                        Guest phones (React PWA)
+  HostEngine + reducer                           guest side of useMqttConnection
+  localStorage checkpoint                              │
+        │                                              │
+        └──────► HiveMQ public broker  ◄───────────────┤   hello / actions → up
+                 EMQX public broker    ◄───────────────┤   target syncs / session ← down
+                 (MQTT over WSS, both)                 ┘
 ```
 
-- **Seat auth:** creating or joining returns `{code, playerId, secret}`. The browser stores it and sends `resume` on reconnect. The server only ever binds a connection to a seat after checking that secret.
-- **Redacted views:** `viewFor()` builds a `GameView` per player. During writing, nobody (not even a sniper's rivals) sees the truth. During voting, the truth is an anonymous option alongside lies; authors and tallies are hidden until the reveal.
-- **Clocks:** deadlines are server timestamps. Clients correct using `serverNow`; when a countdown hits zero, every phone sends `advanceIfDue` and the server accepts only the first one that is actually due. This means a dead host or a laggy phone cannot stall the room.
-- **Host skips:** `hostAdvance` includes the round and phase it was meant for. A double-tap that arrives after the game moved on is rejected as `STALE_ACTION` instead of skipping the next phase.
-- **Persistence:** state is written to Durable Object storage on every change. Finished rooms are kept for 6 hours; idle rooms expire after 24 hours. A new room code that collides with an expired room is safely reused. The client retries a fresh code if it hits an active one.
-- **Late actions:** an answer or vote that arrives after its deadline is rejected, and the room is nudged forward. Hosts can skip writing or voting early; unanswered entries simply don't count.
-- **Rematch:** only at the finished phase, host-only. Scores and stats reset, rounds clear, all connected players stay, disconnected players are removed. Removed seats receive a `removed` message and their tokens stop working.
+- **Authority on the host:** the host's tab creates the room, runs every reducer call (`joinRoom`, `submitAnswer`, `submitVote`, `startGame`, scoring, timers, rematch) and builds one `GameView` per guest. Guest phones only ever receive their own redacted sync.
+- **Heartbeat protocol:** each guest has a random client id and publishes a `hello` (join or resume) every 2.5 seconds. The host replies with the guest's `session` plus a targeted `sync`. Actions (`submitAnswer`, `submitVote`, etc.) travel the same way and are validated by the host engine. Host replies tell a guest the host is alive; after 8 seconds of silence the guest shows its reconnecting state.
+- **Dual brokers + dedupe:** every message is published to both brokers with a random envelope id. Either broker can deliver it; duplicates are ignored by id and a dead broker just adds a little chatter. The host listens on both and publishes each targeted view to both.
+- **Presence:** a remote seat with no hello for 10 seconds is marked offline by the host, which also lets the lobby show who is still around. The next hello resumes the seat automatically.
+- **Host checkpoint:** after every change the host engine writes the full room state to `localStorage`. Refreshing the host phone reloads the room, rebuilds guest bindings from their next hello, and carries on. If the host closes the tab for good, the room waits for them; host migration is a Worker-mode feature.
+- **Honest limits:** host mode is built for a casual tea-break game. The public brokers are unauthenticated — anyone who knows the room topic could observe or inject traffic — and the prompt bank (including the truths) ships in the client bundle for the host engine. Seat links are random and guests only see redacted views, but don't use host mode for anything private or competitive. Use Worker mode when you need a real server boundary.
+
+### Worker mode (optional, authoritative server)
+
+```
+Guest/Host phones (React PWA) ── WebSocket ──► PartyServer Worker on Cloudflare
+   actions up, personalised state down           (one Durable Object per room code)
+```
+
+- **Seat auth and storage:** joining returns `{code, playerId, secret}`. Only the Worker checks secrets, scores rounds and holds state, persisting to Durable Object storage on every change. Finished rooms are kept for 6 hours; idle rooms expire after 24 hours.
+- **Clocks:** deadlines are server timestamps. A countdown hitting zero sends `advanceIfDue`; the server accepts only the first one that is actually due. In host mode the host engine's one-second tick does the same job.
+- **Host skips / late taps:** `hostAdvance` carries the round and phase it was meant for. A double-tap arriving after the game moved on is rejected as `STALE_ACTION` instead of skipping the next phase. Late answers or votes are rejected and the room is nudged forward; unanswered entries simply don't count.
+- **Host migration:** if the host drops, controls move to the next connected player. Removed seats after a rematch get a `removed` message and their tokens stop working.
+
+### Shared rules notes
+
+- **Redacted views:** during writing, nobody (not even a sniper's rivals) sees the truth. During voting, the truth is an anonymous option alongside lies; authors and tallies are hidden until reveal.
+- **Rematch:** only at the finished phase and host-only. Scores and stats reset, rounds clear, connected players stay, disconnected players are removed.
 
 ### PWA notes
 
@@ -171,14 +204,24 @@ PartyServer Worker on Cloudflare — one Durable Object per 5-letter room code
 
 ## Deployment
 
-The frontend and room server deploy independently.
+**Default (host mode) needs only GitHub Pages** — no backend, secrets or repository variables are required. Optionally switch to an authoritative Cloudflare Worker later.
 
-### 1. Room server → Cloudflare Workers
+### 1. PWA → GitHub Pages (default host mode)
 
-The hosted PartyKit platform shut down in October 2026, so the room server now runs as a [PartyServer](https://github.com/cloudflare/partykit/tree/main/packages/partyserver) Worker in your own Cloudflare account. Local development (`bun run dev:party`) needs no login; deploying does.
+Push this project to a GitHub repository with `main` as the default branch. Then, in the repository:
+
+1. **Settings → Pages → Build and deployment**: set Source to **GitHub Actions**. On a brand-new repository enable Pages once, for example: `gh api --method POST repos/<owner>/<repo>/pages -f build_type=workflow`.
+2. Optionally add a `BASE_PATH` Actions variable if the site is not at `https://<owner>.github.io/<repo>/`: use `/` for a `<owner>.github.io` repository or a custom domain. Otherwise the workflow uses `/<repo-name>/`.
+3. Leave `VITE_TRANSPORT` unset. Run the **Deploy** workflow (or push to `main`); the deployment URL is printed in the workflow summary.
+
+Open the Pages URL, tap **Start a room**, and share the QR code or 5-letter code. The host's tab runs the room engine; phones talk through the public MQTT brokers.
+
+### 2. Optional: authoritative Worker on Cloudflare
+
+The hosted PartyKit platform shut down in October 2026, so the server mode runs as a [PartyServer](https://github.com/cloudflare/partykit/tree/main/packages/partyserver) Worker in your own Cloudflare account. Local `bun run dev:party` needs no login; deploying does.
 
 ```bash
-bunx wrangler login      # once, in an interactive terminal
+bunx wrangler login      # once, in an interactive terminal on your machine
 bun run party:deploy
 ```
 
@@ -189,26 +232,21 @@ curl https://timeout.<your-subdomain>.workers.dev/parties/main/ABCDE
 # {"ok":true,"service":"made-up","room":"ABCDE"}
 ```
 
-Clients keep using `partysocket` and the `/parties/main/<room-code>` path, so only the host changes. The `v1` migration in `wrangler.jsonc` creates the SQLite-backed Durable Object class on first deploy. If you change the binding or class name, add a migration entry and run `bun run party:types` to refresh the committed `worker-configuration.d.ts`.
+Then switch the deployed PWA to it in **Settings → Secrets and variables → Actions → Variables**:
 
-For automatic deploys from GitHub Actions, add two repository secrets:
+- `VITE_TRANSPORT` = `worker`
+- `VITE_PARTY_HOST` = `timeout.<your-subdomain>.workers.dev` (no protocol, no trailing slash)
+
+Rerun **Deploy**. To return to the default host mode, remove or blank `VITE_TRANSPORT`.
+
+For automatic Worker deploys from GitHub Actions, add two repository secrets:
 
 - `CLOUDFLARE_API_TOKEN` — a Cloudflare API token allowed to edit Workers (the "Edit Cloudflare Workers" template works)
 - `CLOUDFLARE_ACCOUNT_ID` — your Cloudflare account ID
 
-Without those secrets the Deploy workflow still publishes the PWA and simply notes that the backend deploy was skipped.
+Without those secrets the Deploy workflow still publishes the PWA and simply notes that the Worker deploy was skipped.
 
-### 2. PWA → GitHub Pages
-
-Push this project to a GitHub repository with `main` as the default branch. Then, in the repository:
-
-1. **Settings → Pages → Build and deployment**: set Source to **GitHub Actions**. On a brand-new repository you may need to enable Pages once (for example `gh api --method POST repos/<owner>/<repo>/pages -f build_type=workflow`).
-2. **Settings → Secrets and variables → Actions → Variables**: add `VITE_PARTY_HOST` with the Worker host from step 1, e.g. `timeout.your-subdomain.workers.dev` (no protocol, no trailing slash).
-3. Optionally add a `BASE_PATH` repository variable if the site is not at `https://<owner>.github.io/<repo>/`: use `/` for a `<owner>.github.io` repository or a custom domain. Otherwise the workflow uses `/<repo-name>/`.
-4. Optional backend auto-deploy: add the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets above.
-5. Run the **Deploy** workflow or push to `main`. The deployment URL is printed in the workflow summary.
-
-Open the Pages URL, tap **Start a room**, and share the QR code or 5-letter code. If `VITE_PARTY_HOST` was missing when the build ran, the app tells you so on the name screen instead of silently failing to connect.
+Clients use `partysocket` and the `/parties/main/<room-code>` path, so only the host changes. The `v1` migration in `wrangler.jsonc` creates the SQLite-backed Durable Object class on first deploy. If you change the binding or class name, add a migration entry and run `bun run party:types` to refresh the committed `worker-configuration.d.ts`.
 
 ### Custom domain
 
@@ -221,15 +259,17 @@ Prompts are compact data objects in `content/bluff.ts` and `content/wit.ts`, val
 - **True Story**: write a fill-in-the-blank statement with one unambiguous canonical `truth`. Put fair alternative spellings or wordings in `accepted`. Keep the wording paraphrased and plain — before adding a prompt, check that searching the exact wording doesn't hand over the answer. Keep the truth short enough to be a satisfying reveal, and make sure the note and source really back it up.
 - **Quick Wit**: original, playful, safe for a mixed table. One clear blank is best; avoid prompts that need specific local knowledge to be funny.
 - Keep content non-clinical and free of patient or personal information. The built-in test rejects a small list of clinical words so the game doesn't drift back toward work.
-- The bank is compiled into the server bundle, never the client. Because the repo is public if you host on free GitHub Pages, a determined player could read ahead in the source; for a tea-break game that's usually fine. If spoilers matter, move the active bank into a private deployment step or secret and keep only example prompts here.
+- In host mode the bank ships inside the client bundle so the host's tab can run the game; in Worker mode it lives in the Worker and prompt content is only sent to clients as part of views. Either way the repo is public, so a determined player can read ahead in the source. For a tea-break game that's usually fine. If spoilers matter, use Worker mode with the bank kept out of the public repo (for example via a private deploy step).
 
 Icons are generated from `public/icons/icon.svg` with `bun run icons`; change the SVG and rerun if you rebrand.
 
 ## Known limits and good next steps
 
 - No accounts, chat, emotes, custom decks, shared-screen host mode or offline multiplayer. The game is designed to be finished in one sitting.
-- Rooms live in Durable Object storage, not a database; they're meant to be ephemeral. Finished-room history isn't kept after expiry.
+- **Default host mode:** the host's tab must stay open and online for the room to progress; closing it pauses the game until the same host browser reopens it. There is no host migration. The public MQTT brokers are best-effort, unauthenticated infrastructure — anyone who knows the room topic could observe or inject messages, and a technically savvy host/guest could inspect traffic or the client bundle. It's fine for casual tea-break games, not for private or competitive use.
+- **Worker mode:** avoids the public-broker and host-tab limits (server-held truth, seat auth, host migration, Durable Object storage), but needs a Cloudflare account and deploy. Deploying via `bun run party:deploy` requires an interactive `wrangler login` (or `CLOUDFLARE_API_TOKEN`). The hosted PartyKit service referenced by older docs is retired; do not use `partykit deploy`.
+- Rooms are ephemeral in both modes: finished-room history isn't kept after expiry, and there is no database.
 - Moderating user-written lies is left to the table; answers are length-capped and rendered as plain text, with no chat or persistence beyond the room.
 - Content is deliberately modest (34 + 42 prompts). Adding packs is the easiest way to extend replay value.
-- PartyServer 0.5.10 and Wrangler 4.110.0 are pinned in the lockfile; bump them together if you upgrade, and rerun `bun run party:types` if the Wrangler config changes.
-- Browser E2E runs against the dev servers locally, not in CI. The workflow covers typecheck, reducer tests and the production build.
+- PartyServer 0.5.10 and Wrangler 4.110.0 are pinned in the lockfile; bump them together if you upgrade, and rerun `bun run party:types` if the Wrangler config changes. The Worker's newest supported compatibility date is `2026-07-01` with this Wrangler version.
+- Browser E2E runs against a local dev/preview server (and real public brokers in host mode), not in CI. The workflow covers typecheck, reducer tests and the production build.

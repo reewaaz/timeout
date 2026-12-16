@@ -30,4 +30,6 @@ jobs:
         run: bun run build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
+          # Empty VITE_TRANSPORT means the default zero-backend host mode.
+          VITE_TRANSPORT: ${{ vars.VITE_TRANSPORT }}
           VITE_PARTY_HOST: ${{ vars.VITE_PARTY_HOST }}

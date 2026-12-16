@@ -171,11 +171,19 @@ try {
     if (round === 0) await shot(host, '04-voting-bluff');
     if (round === 1) await shot(host, '08-voting-wit');
 
+    // Round 2: the host refreshes during voting. They must come back as host with
+    // the room intact; in static mode this exercises the localStorage checkpoint.
+    if (round === 1) {
+      await host.reload({ waitUntil: 'networkidle0' });
+      await host.waitForSelector('.vote-options .vote-option', { timeout: 25000 });
+      console.log('  host refresh mid-game resumed as host');
+    }
+
     // Round 2: a guest refreshes their phone mid-vote and should land back in their seat.
     if (round === 1) {
       await phones[1].reload({ waitUntil: 'networkidle0' });
       await phones[1].waitForSelector('.vote-options .vote-option', { timeout: 20000 });
-      console.log('  refresh mid-game resumed on the same seat');
+      console.log('  guest refresh mid-game resumed on the same seat');
     }
 
     for (const phone of phones) {
